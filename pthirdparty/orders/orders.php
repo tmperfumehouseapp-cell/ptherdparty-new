@@ -379,7 +379,7 @@ $buyDay = $from !== '' && $to !== '' && $from === $to ? date('d M Y', strtotime(
     <h3 style="margin:0;font-size:16px"><?= e($bName) ?> · <?= (int)$pTotalPcs ?> piece<?= $pTotalPcs === 1 ? '' : 's' ?> · <?= e(inr($pTotalBuy)) ?> <span class="mini" style="font-weight:600">· <?= e($buyDay) ?></span></h3>
     <a class="btn btn-ghost btn-sm linkbtn" href="orders.php<?= $qsArr ? '?' . e(http_build_query($qsArr)) : '' ?>">Close</a>
   </div>
-  <?php if ($buySel === 'none'): ?><div class="hint" style="margin:8px 0">These products have no dealer set, so their buying cost is not counted for any dealer. Set the dealer on each product in <a href="products.php">Products</a>.</div><?php endif; ?>
+  <?php if ($buySel === 'none'): ?><div class="hint" style="margin:8px 0">These products have no dealer set, so their buying cost is not counted for any dealer. Set the dealer on each product in <a href="products.php">Products</a>, or for a whole category at once: <a href="assign_dealer.php"><b>Set dealer in bulk</b></a>.</div><?php endif; ?>
   <?php if (!$buyPieces): ?><div class="empty">No pieces in these filters.</div><?php else: ?>
   <div class="mini" style="margin:10px 0 4px"><b>By product</b></div>
   <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Product</th><th style="text-align:right">Pieces</th><th style="text-align:right">Orders</th><th style="text-align:right">Buying</th></tr></thead><tbody>
