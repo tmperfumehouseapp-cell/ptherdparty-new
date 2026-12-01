@@ -255,6 +255,7 @@ function party_options(array $parties, ?int $selected, string $first = 'No party
     <?php if ($matchCount > 0): ?>
     <section class="card">
       <h2>Set party for all <?= $matchCount ?> shown</h2>
+      <p class="hint" style="margin:0 0 10px">Many products without a dealer? <a href="assign_dealer.php">Set the dealer by category</a> (also fixes older orders, can be undone).</p>
       <form method="post" onsubmit="return confirm('Apply to all <?= $matchCount ?> matching products?');">
         <?= csrf_field() ?>
         <input type="hidden" name="action" value="bulk">
