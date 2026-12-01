@@ -220,10 +220,14 @@ $kinds = $cnt->fetch();
 
 // buying cost per dealer (party) for the orders shown: pieces x the buying price saved on each order item. Manager only, All tab.
 $buyRows = [];
+$buySel = ''; // which buying tile was clicked: 'none' (dealer not set) or a dealer id
+$buyPieces = [];
 if ($isAdmin && $mode === '') {
+    $bRaw = (string)($_GET['buy'] ?? '');
+    $buySel = $bRaw === 'none' ? 'none' : (ctype_digit($bRaw) && (int)$bRaw > 0 ? (string)(int)$bRaw : '');
     try {
         $bq = $pdo->prepare(
-            "SELECT COALESCE(pa.name, 'Dealer not set') AS dealer, COALESCE(SUM(oi.qty), 0) AS pcs, COALESCE(SUM(oi.qty * oi.base_price), 0) AS buy
+            "SELECT oi.party_id AS pid, COALESCE(pa.name, 'Dealer not set') AS dealer, COALESCE(SUM(oi.qty), 0) AS pcs, COALESCE(SUM(oi.qty * oi.base_price), 0) AS buy
              FROM order_items oi
              JOIN orders o ON o.id = oi.order_id
              LEFT JOIN parties pa ON pa.id = oi.party_id" . ($w !== '' ? $w . " AND o.status <> 'refunded'" : " WHERE o.status <> 'refunded'") . "
@@ -232,8 +236,22 @@ if ($isAdmin && $mode === '') {
         );
         $bq->execute($params);
         $buyRows = $bq->fetchAll();
+        if ($buySel !== '') { // the pieces behind the clicked tile, under the same date / status / salesperson filters
+            $pw = ($w !== '' ? $w . " AND o.status <> 'refunded'" : " WHERE o.status <> 'refunded'") . ($buySel === 'none' ? ' AND oi.party_id IS NULL' : ' AND oi.party_id = ?');
+            $pp = $params;
+            if ($buySel !== 'none') {
+                $pp[] = (int)$buySel;
+            }
+            $pq = $pdo->prepare(
+                "SELECT o.id AS order_id, o.order_date, o.customer_name, o.status, oi.product_id, COALESCE(p.name, 'Product removed') AS product, oi.qty, oi.base_price, oi.qty * oi.base_price AS line
+                 FROM order_items oi JOIN orders o ON o.id = oi.order_id LEFT JOIN products p ON p.id = oi.product_id" . $pw . ' ORDER BY o.id DESC, oi.id LIMIT 1500'
+            );
+            $pq->execute($pp);
+            $buyPieces = $pq->fetchAll();
+        }
     } catch (Throwable $e) {
         $buyRows = [];
+        $buyPieces = [];
     }
 }
 $pages = max(1, (int)ceil($tot['c'] / $per));
@@ -328,12 +346,55 @@ $buyDay = $from !== '' && $to !== '' && $from === $to ? date('d M Y', strtotime(
 ?>
 <h3 style="margin:4px 0 10px;font-size:16px">Buying cost by dealer <span class="mini" style="font-weight:600">· <?= e($buyDay) ?></span></h3>
 <div class="otiles">
-  <?php foreach ($buyRows as $br): ?>
-    <?= $tile($br['dealer'] . ' buying', e(inr($br['buy'])), e($plural((int)$br['pcs'], 'piece')), 'color:#0F766E') ?>
+  <?php foreach ($buyRows as $br):
+      $bKey = $br['pid'] === null ? 'none' : (string)(int)$br['pid'];
+      $bHref = 'orders.php?' . http_build_query(array_merge($qsArr, $buySel === $bKey ? [] : ['buy' => $bKey])) . '#buy-pieces';
+  ?>
+    <a href="<?= e($bHref) ?>" style="text-decoration:none;color:inherit;display:block<?= $buySel === $bKey ? ';outline:2px solid #0F766E;border-radius:16px' : '' ?>" title="Click to see these pieces"><?= $tile($br['dealer'] . ' buying', e(inr($br['buy'])), e($plural((int)$br['pcs'], 'piece')) . ' · <u>see pieces</u>', 'color:#0F766E') ?></a>
   <?php endforeach; ?>
   <?= $tile('Total buying', e(inr($buyTotal)), e($plural($buyPcs, 'piece')), 'color:#0F766E') ?>
 </div>
-<p class="hint" style="margin:-4px 0 12px">Buying = pieces x the buying price saved on each order, grouped by the dealer set on the product. It follows the date, status and salesperson filters above.</p>
+<p class="hint" style="margin:-4px 0 12px">Buying = pieces x the buying price saved on each order, grouped by the dealer set on the product. It follows the date, status and salesperson filters above. Click a dealer to see every piece behind its number.</p>
+<?php if ($buySel !== ''):
+    $bName = 'Dealer not set';
+    foreach ($buyRows as $br) {
+        if (($br['pid'] === null ? 'none' : (string)(int)$br['pid']) === $buySel) {
+            $bName = $br['dealer'];
+        }
+    }
+    $byProd = [];
+    foreach ($buyPieces as $bp) {
+        $k = (string)$bp['product'];
+        $byProd[$k] = $byProd[$k] ?? ['pcs' => 0, 'buy' => 0.0, 'orders' => []];
+        $byProd[$k]['pcs'] += (int)$bp['qty'];
+        $byProd[$k]['buy'] += (float)$bp['line'];
+        $byProd[$k]['orders'][(int)$bp['order_id']] = true;
+    }
+    uasort($byProd, static fn($a, $b) => $b['pcs'] <=> $a['pcs']);
+    $pTotalPcs = array_sum(array_column($buyPieces, 'qty'));
+    $pTotalBuy = array_sum(array_column($buyPieces, 'line'));
+?>
+<section class="card" id="buy-pieces" style="margin:0 0 16px">
+  <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center">
+    <h3 style="margin:0;font-size:16px"><?= e($bName) ?> · <?= (int)$pTotalPcs ?> piece<?= $pTotalPcs === 1 ? '' : 's' ?> · <?= e(inr($pTotalBuy)) ?> <span class="mini" style="font-weight:600">· <?= e($buyDay) ?></span></h3>
+    <a class="btn btn-ghost btn-sm linkbtn" href="orders.php<?= $qsArr ? '?' . e(http_build_query($qsArr)) : '' ?>">Close</a>
+  </div>
+  <?php if ($buySel === 'none'): ?><div class="hint" style="margin:8px 0">These products have no dealer set, so their buying cost is not counted for any dealer. Set the dealer on each product in <a href="products.php">Products</a>.</div><?php endif; ?>
+  <?php if (!$buyPieces): ?><div class="empty">No pieces in these filters.</div><?php else: ?>
+  <div class="mini" style="margin:10px 0 4px"><b>By product</b></div>
+  <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Product</th><th style="text-align:right">Pieces</th><th style="text-align:right">Orders</th><th style="text-align:right">Buying</th></tr></thead><tbody>
+    <?php foreach ($byProd as $pn => $pv): ?><tr><td><?= e($pn) ?></td><td style="text-align:right"><?= (int)$pv['pcs'] ?></td><td style="text-align:right"><?= count($pv['orders']) ?></td><td style="text-align:right"><?= e(inr($pv['buy'])) ?></td></tr><?php endforeach; ?>
+  </tbody></table></div>
+  <div class="mini" style="margin:14px 0 4px"><b>Every piece, order by order</b><?= count($buyPieces) >= 1500 ? ' (first 1500 lines)' : '' ?></div>
+  <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Order</th><th>Date</th><th>Customer</th><th>Product</th><th style="text-align:right">Pieces</th><th style="text-align:right">Buying each</th><th style="text-align:right">Buying</th></tr></thead><tbody>
+    <?php foreach ($buyPieces as $bp): ?><tr>
+      <td><a href="order_view.php?id=<?= (int)$bp['order_id'] ?>"><?= e(order_no($bp['order_id'])) ?></a><div class="mini"><?= e(status_label($bp['status'])) ?></div></td>
+      <td><?= e(date('d M', strtotime($bp['order_date']))) ?></td><td><?= e($bp['customer_name']) ?></td><td><?= e($bp['product']) ?></td>
+      <td style="text-align:right"><?= (int)$bp['qty'] ?></td><td style="text-align:right"><?= e(inr($bp['base_price'])) ?></td><td style="text-align:right"><b><?= e(inr($bp['line'])) ?></b></td></tr><?php endforeach; ?>
+  </tbody></table></div>
+  <?php endif; ?>
+</section>
+<?php endif; ?>
 <?php endif; ?>
 <?php if ($isAdmin && $mode === 'cod_due' && $lump > 0.004): ?>
 <p class="hint" style="margin:-4px 0 12px"><?= e(inr($lump)) ?> of COD money came as one lump without an order number. It is not in these per-order numbers. The COD Amount page takes it off the total.</p>
