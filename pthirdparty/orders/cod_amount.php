@@ -80,18 +80,34 @@ foreach ($days as $d) {
 // Shiprocket's own COD figures (UTR / remittance date), saved from its reports; the panel's hand-entered figures stay below for comparison
 $srOk = false;
 $assume = false;
-$sr = ['days' => [], 'total' => 0.0, 'orders' => 0, 'assumed' => ['n' => 0, 'amount' => 0.0], 'undated' => ['n' => 0, 'amount' => 0.0]];
+$sr = ['days' => [], 'total' => 0.0, 'orders' => 0, 'panel' => 0, 'assumed' => ['n' => 0, 'amount' => 0.0], 'undated' => ['n' => 0, 'amount' => 0.0]];
 $sp = null;
 $cov = ['delivered' => 0, 'remitted' => 0, 'any' => 0];
+$srErrors = []; // what failed, shown on the page (never hidden): each part is tried on its own, so one failing part does not remove the others
 try {
     srs_ensure($pdo);
     $assume = srs_delivered_paid($pdo);
-    $sr = cod_sr_received($pdo, $from, $to, $assume);
-    $sp = cod_sr_pending($pdo, $assume);
-    $cov = cod_sr_coverage($pdo);
     $srOk = true;
 } catch (Throwable $ex) {
-    $srOk = false;
+    $srErrors[] = 'Shiprocket tables: ' . $ex->getMessage() . (($ex->getPrevious()) ? ' (' . $ex->getPrevious()->getMessage() . ')' : '');
+}
+if ($srOk) {
+    $sp = ['delivered_initiated' => ['n' => 0, 'amount' => 0.0], 'delivered_waiting' => ['n' => 0, 'amount' => 0.0], 'on_the_way' => ['n' => 0, 'amount' => 0.0], 'total' => ['n' => 0, 'amount' => 0.0]];
+    try {
+        $sr = cod_sr_received($pdo, $from, $to, $assume);
+    } catch (Throwable $ex) {
+        $srErrors[] = 'COD received: ' . $ex->getMessage();
+    }
+    try {
+        $sp = cod_sr_pending($pdo, $assume);
+    } catch (Throwable $ex) {
+        $srErrors[] = 'COD pending: ' . $ex->getMessage();
+    }
+    try {
+        $cov = cod_sr_coverage($pdo);
+    } catch (Throwable $ex) {
+        $srErrors[] = 'Coverage: ' . $ex->getMessage();
+    }
 }
 $view = (string)($_GET['view'] ?? 'received');
 if (!in_array($view, ['received', 'delivered', 'way'], true) || !$srOk) {
@@ -137,6 +153,7 @@ require __DIR__ . '/includes/header.php';
 .ent form{display:inline}
 </style>
 
+<?php if ($srErrors): ?><div class="hint" style="color:#B42318;margin:0 0 12px">Part of the Shiprocket view could not load. Send me this text: <b><?= e(implode(' | ', $srErrors)) ?></b></div><?php endif; ?>
 <div class="ct">
   <?php if ($srOk): ?>
   <div class="stat"><div class="k">COD received <span class="mini">(Shiprocket paid)</span></div><div class="v pos"><?= e(inr($sr['total'])) ?></div>

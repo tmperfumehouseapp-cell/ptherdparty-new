@@ -23,16 +23,20 @@ function cod_sr_exprs(): array
  */
 function cod_sr_received(PDO $pdo, string $from, string $to, bool $assumeDelivered = false): array
 {
-    $lines = $pdo->prepare(
+    // two plain queries (not one UNION): a collation difference between the tables can never break them
+    $q1 = $pdo->prepare(
         "SELECT r.remit_date AS d, COALESCE(r.utr, '') AS utr, COALESCE(r.crf, '') AS crf, r.amount AS amount, r.order_id AS order_id, r.ref AS ref, COALESCE(r.awb, '') AS awb, COALESCE(o.customer_name, '') AS name
-         FROM sr_remit r LEFT JOIN orders o ON o.id = r.order_id WHERE r.remit_date BETWEEN ? AND ?
-         UNION ALL
-         SELECT s.remit_date, COALESCE(s.utr, ''), COALESCE(s.crf, ''), COALESCE(NULLIF(s.remit_amount, 0), o.total - o.advance_amount), s.order_id, '', COALESCE(s.awb, ''), COALESCE(o.customer_name, '')
+         FROM sr_remit r LEFT JOIN orders o ON o.id = r.order_id WHERE r.remit_date BETWEEN ? AND ?"
+    );
+    $q1->execute([$from, $to]);
+    $rows = $q1->fetchAll();
+    $q2 = $pdo->prepare(
+        "SELECT s.remit_date AS d, COALESCE(s.utr, '') AS utr, COALESCE(s.crf, '') AS crf, COALESCE(NULLIF(s.remit_amount, 0), o.total - o.advance_amount) AS amount, s.order_id AS order_id, '' AS ref, COALESCE(s.awb, '') AS awb, COALESCE(o.customer_name, '') AS name
          FROM sr_status s JOIN orders o ON o.id = s.order_id
          WHERE o.payment_mode = 'cod' AND s.remit_date BETWEEN ? AND ? AND NOT EXISTS (SELECT 1 FROM sr_remit r WHERE r.order_id = s.order_id)"
     );
-    $lines->execute([$from, $to, $from, $to]);
-    $rows = $lines->fetchAll();
+    $q2->execute([$from, $to]);
+    $rows = array_merge($rows, $q2->fetchAll());
     $assumed = ['n' => 0, 'amount' => 0.0];
     if ($assumeDelivered) { // delivered COD parcels with no payout line: the money is taken as already in the account, dated by the delivery day
         $e = cod_sr_exprs();
